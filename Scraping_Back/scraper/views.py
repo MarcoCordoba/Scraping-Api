@@ -2,41 +2,62 @@ from rest_framework import generics, status, viewsets
 from rest_framework.views import APIView
 from rest_framework.response import Response
 from rest_framework.decorators import api_view
+from django.utils.timezone import now
+import datetime
 from .scraper_manager import scrape_total
 from .serializers import ProductoSerializer, CategoriaSerializer
 from .models import producto, Categoria
 from .categoria_helper import crear_categorias_base
+
+# Variable global para cachear la última actualización
+ULTIMA_ACTUALIZACION = None
+TIEMPO_REFRESCO = 3600  # 1 hora en segundos
+
 
 # --- PRODUCTOS ---
 class ProductoListView(generics.ListAPIView):
     serializer_class = ProductoSerializer
 
     def get_queryset(self):
-        queryset = producto.objects.all()
+        global ULTIMA_ACTUALIZACION
         categoria = self.request.query_params.get('categoria')
         tienda = self.request.query_params.get('tienda')
-        ordenar = self.request.query_params.get('ordenar') 
+        ordenar = self.request.query_params.get('ordenar')
+
+        # --- Sincronización de productos SOLO si es necesario ---
+        if not ULTIMA_ACTUALIZACION or (now() - ULTIMA_ACTUALIZACION).total_seconds() > TIEMPO_REFRESCO:
+            try:
+                crear_categorias_base()  # aseguro que existan categorías
+                # scrapea TODAS las categorías y guarda en DB usando URL como identificador único
+                scrape_total(None, guardar_en_db=True)
+                # Actualizamos la hora de la última sincronización si no hubo excepción
+                ULTIMA_ACTUALIZACION = now()
+            except Exception as e:
+                # No rompemos el listado si el scraping falla; registramos el error y seguimos con datos existentes
+                # En un entorno real, usar logging
+                print(f"Error durante sincronización automática: {e}")
+
+        # --- Ahora filtramos y ordenamos normalmente ---
+        queryset = producto.objects.all()
 
         if categoria:
             queryset = queryset.filter(categoria__nombre__iexact=categoria)
-        
-        
+
         if tienda:
             queryset = queryset.filter(tienda__iexact=tienda)
-        
 
-        #ordenar por precio
         if ordenar == "precio_asc":
             queryset = queryset.order_by("precio_actual")
         else:
             queryset = queryset.order_by("-precio_actual")
-        
+
         return queryset
 
 
 class ProductoDetailView(generics.RetrieveAPIView):
     queryset = producto.objects.all()
     serializer_class = ProductoSerializer
+
 
 # --- SCRAPER ---
 class RunScraperView(APIView):
@@ -48,10 +69,8 @@ class RunScraperView(APIView):
         if not categoria_nombre:
             return Response({"error": "Debes enviar la categoría"}, status=status.HTTP_400_BAD_REQUEST)
         try:
-            # Asegurar que las categorías base existan
             crear_categorias_base()
-            
-            productos = scrape_total(categoria_nombre)  # scrape_total maneja las categorías internamente
+            productos = scrape_total(categoria_nombre)
             return Response({
                 "detail": f"Scraping ejecutado con éxito. {len(productos)} productos guardados."
             }, status=status.HTTP_200_OK)
@@ -60,14 +79,17 @@ class RunScraperView(APIView):
         except Exception as e:
             return Response({"error": f"Error inesperado: {str(e)}"}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
 
+
 # --- VIEWSETS (opcional) ---
 class ProductoViewSet(viewsets.ModelViewSet):
     queryset = producto.objects.all().order_by('-id')
     serializer_class = ProductoSerializer
 
+
 class CategoriaViewSet(viewsets.ModelViewSet):
     queryset = Categoria.objects.all().order_by('nombre')
     serializer_class = CategoriaSerializer
+
 
 # --- SCRAPEAR CATEGORÍA ---
 @api_view(["POST"])
@@ -77,13 +99,8 @@ def scrapear_categoria(request):
         return Response({"error": "Falta la categoría"}, status=status.HTTP_400_BAD_REQUEST)
 
     try:
-        # Asegurar que las categorías base existan
         crear_categorias_base()
-        
-        # Ejecutar scraping y guardar en DB
         productos = scrape_total(categoria_nombre, guardar_en_db=True)
-
-        # Recuperar productos de esa categoría - buscar por nombre de categoría
         categoria_obj = Categoria.objects.get(nombre=categoria_nombre)
         queryset = producto.objects.filter(categoria=categoria_obj)
         serializer = ProductoSerializer(queryset, many=True)

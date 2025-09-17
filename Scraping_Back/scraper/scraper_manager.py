@@ -20,28 +20,29 @@ def guardar_productos(productos):
         )
 
 
-# Función que ejecuta los scrapers y guarda los productos en la base de datos   
-def scrape_total(categoria, guardar_en_db=True):
-    mapped = categoria_map.get(categoria)
-    if not mapped: 
-        raise ValueError("categoria incorrecta")
-    
+# Función que ejecuta los scrapers y guarda los productos en la base de datos  
+# Si categoria es None, se scrapearán TODAS las categorías definidas en categoria_map
+def scrape_total(categoria=None, guardar_en_db=True):
+    categorias = [categoria] if categoria else list(categoria_map.keys())
+
     productos = []
 
-    # Scrape Freres
-    freres = Scrape_Freres.scrape_freres(mapped["freres"])
-    # Ya no necesitamos modificar la categoría aquí porque viene como instancia
-    productos.extend(freres)
+    for cat in categorias:
+        mapped = categoria_map.get(cat)
+        if not mapped:
+            raise ValueError("categoria incorrecta")
 
-    # Scrape Cardon
-    cardon = Scrape_Cardon.scrape_cardon(mapped["cardon"])
-    # Ya no necesitamos modificar la categoría aquí porque viene como instancia
-    productos.extend(cardon)
+        # Scrape Freres
+        freres = Scrape_Freres.scrape_freres(mapped["freres"])
+        productos.extend(freres)
 
-    # Scrape Vitaki
-    vitaki = Scrape_Vitaki.scrape_vitaki(mapped["vitaki"])
-    # Ya no necesitamos modificar la categoría aquí porque viene como instancia
-    productos.extend(vitaki)
+        # Scrape Cardon
+        cardon = Scrape_Cardon.scrape_cardon(mapped["cardon"])
+        productos.extend(cardon)
+
+        # Scrape Vitaki
+        vitaki = Scrape_Vitaki.scrape_vitaki(mapped["vitaki"])
+        productos.extend(vitaki)
 
     # Guardar en DB
     if guardar_en_db:

@@ -32,5 +32,5 @@ def scrape_vitaki(categoria):
             "precio_actual": precio_actual,
             "tienda": "Vitaki",
             "categoria": categoria_obj,  # Ahora es una instancia de Categoria
-        })
+    })
     return productos
